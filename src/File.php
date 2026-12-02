@@ -104,6 +104,27 @@ class File {
   }
 
   /**
+ * Upload single or multiple files to AWS S3
+ *
+ * @param array|null $files
+ * @param mixed $settings
+ * @return array|null
+ */
+  public static function uploadToS3($files = null, $settings = false) {
+    return self::runCloudUpload('s3', $files, $settings);
+  }
+
+  /**
+   * Upload single or multiple files to Cloudflare R2
+   * @param array|null $files
+   * @param mixed $settings
+   * @return array|null
+   */
+  public static function uploadToR2($files = null, $settings = false) {
+    return self::runCloudUpload('r2', $files, $settings);
+  }
+
+  /**
    * Proceed upload process
    * @param array $file Single file to upload
    * @param mixed $customExts Custom Validation rules (ext and/or max-size)
@@ -234,7 +255,29 @@ class File {
       return $response;
     }
 
-    // Without Settings
+    // Cloud direct upload (no manipulation options -> stream straight from tmp_name)
+    if (self::$cloudProvider !== null && self::$cloudTempDir === null) {
+      $ext = strtolower(pathinfo(self::$thisFiles['name'], PATHINFO_EXTENSION));
+      $fileName = is_array(self::$settings)
+        ? self::setName(self::$settings, self::$thisFiles['name'], $ext)
+        : bin2hex(random_bytes(16)) . '.' . $ext;
+
+      $key = self::buildCloudKey($fileName);
+      $url = self::putToCloud(self::$thisFiles['tmp_name'], $key, null, true);
+
+      if ($url !== false) {
+        return [
+          'error'    => 0,
+          'message'  => self::$errors->message('image_upload_success'),
+          'uploaded' => $url
+        ];
+      }
+
+      $response['message'] = self::$errors->error('file_error');
+      return $response;
+    }
+
+    // Without Settings (local disk)
     if (!self::$settings) {
       if (is_dir(self::$moveTo)) {
         $ext = strtolower(pathinfo(self::$thisFiles['name'], PATHINFO_EXTENSION));
@@ -253,7 +296,7 @@ class File {
         DEBUG ? Err::notDir(self::$moveTo) : false;
       }
     } else {
-      // With Settings
+      // With Settings (local disk OR cloud staged temp dir)
       $finalIMG = self::imageSettings(null);
 
       if (isset($finalIMG['image']) && $finalIMG['image']['error'] === false) {
@@ -304,12 +347,34 @@ class File {
       return $response;
     }
 
-    // With settings
+    // Cloud direct upload (no manipulation options -> stream straight from tmp_name)
+    if (self::$cloudProvider !== null && self::$cloudTempDir === null) {
+      $ext = strtolower(pathinfo(self::$thisFiles['name'], PATHINFO_EXTENSION));
+      $fileName = is_array(self::$settings)
+        ? self::setName(self::$settings, self::$thisFiles['name'], $ext)
+        : bin2hex(random_bytes(16)) . '.' . $ext;
+
+      $key = self::buildCloudKey($fileName);
+      $url = self::putToCloud(self::$thisFiles['tmp_name'], $key, null, true);
+
+      if ($url !== false) {
+        return [
+          'error'    => 0,
+          'message'  => self::$errors->message('file_upload_success'),
+          'uploaded' => $url,
+        ];
+      }
+
+      $response['message'] = self::$errors->error('file_error');
+      return $response;
+    }
+
+    // With settings (local disk OR cloud staged temp dir)
     if (self::$settings && !empty(self::$settings)) {
       return self::commonSettings();
     }
 
-    // Without settings
+    // Without settings (local disk)
     if (!is_dir(self::$moveTo)) {
       DEBUG ? Err::notDir(self::$moveTo) : $response['message'] = self::$errors->error('file_error');
       return $response;
@@ -330,6 +395,26 @@ class File {
     }
 
     return $response;
+  }
+
+  /**
+   * Delete single or multiple objects from AWS S3
+   * @param string|array $key Object key(s) (or full URL matching public_url)
+   * @param mixed $settings Optional config overrides (bucket, region, endpoint, key, secret, public_url)
+   * @return bool
+   */
+  public static function deleteFromS3($key, $settings = false): bool {
+    return self::deleteFromCloud('s3', $key, $settings);
+  }
+
+  /**
+   * Delete single or multiple objects from Cloudflare R2
+   * @param string|array $key Object key(s) (or full URL matching public_url)
+   * @param mixed $settings Optional config overrides (bucket, endpoint, key, secret, public_url)
+   * @return bool
+   */
+  public static function deleteFromR2($key, $settings = false): bool {
+    return self::deleteFromCloud('r2', $key, $settings);
   }
 
   /**
